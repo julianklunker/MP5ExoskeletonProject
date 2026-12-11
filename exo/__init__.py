@@ -1,0 +1,2 @@
+class ExoError(RuntimeError):
+    pass
