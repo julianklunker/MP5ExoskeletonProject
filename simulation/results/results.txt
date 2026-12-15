@@ -1,0 +1,62 @@
+ASSUMPTIONS (models, not measurements)
+  - Foot + brace: the model of exo/model.py, integrated at 1 kHz. Parameters from data/pid_gains.mat
+    (b = 1.05 is measured, J_motor = 0 is not).
+  - Wearer: a torque that makes the foot follow the normal gait curve (data/gait_model.mat) at 1.1 s per step. When the motor
+    starts, it fades out over ramp_time (3 s) to 0 (the exo does all the work), unless a scenario says otherwise.
+  - Potentiometer: the true foot angle averaged over 10 ms, + 0.06 deg RMS noise, 12-bit rounding, 2 ms latency, 100 Hz.
+  - Motor: the real CAN frames are decoded; the commanded torque acts after cfg.act.delay (20 ms); the motor answers with real
+    feedback frames (torque + 0.01 Nm noise, speed, temperature 30 degC, 2 ms latency).
+  - Time: virtual. The control loop sees an ideal 20 ms period (the real Linux loop has jitter: check 'Loop period' on the exo).
+
+STATIC: with the wire slack the foot rests at +5.4 deg; at the force limit (30.8 N, max_torque 2 Nm) it can only be held down to -7.5 deg. Holdable range -7.5 .. +5.4 deg.
+FEEDFORWARD: at a 1.1 s cycle the model-based force first leaves 0..30.8 N at assist = 0.34.
+   T=1.1s assist=0.3: Fff   +4.1 ..  28.9 N,  0.0 % of cycle above limit,  0.0 % below 0
+   T=1.1s assist=0.4: Fff   +0.7 ..  33.7 N,  6.0 % of cycle above limit,  0.0 % below 0
+   T=1.1s assist=0.6: Fff   -6.2 ..  43.0 N, 11.0 % of cycle above limit,  9.5 % below 0
+   T=1.1s assist=1.0: Fff  -20.9 ..  60.8 N, 21.8 % of cycle above limit, 15.2 % below 0
+   T=0.9s assist=0.3: Fff   +3.3 ..  30.5 N,  0.0 % of cycle above limit,  0.0 % below 0
+   T=0.9s assist=0.4: Fff   -0.3 ..  35.9 N,  7.5 % of cycle above limit,  2.2 % below 0
+   T=0.9s assist=0.6: Fff   -7.8 ..  46.3 N, 14.5 % of cycle above limit, 10.0 % below 0
+   T=0.9s assist=1.0: Fff  -23.5 ..  66.3 N, 23.0 % of cycle above limit, 15.8 % below 0
+LOOP (linearised at 0 deg, design values): crossover 8.1 rad/s (design 10), phase margin 72 deg (design 72), gain margin 13.4 dB, peak sensitivity Ms 1.37, delay margin 156 ms (the design assumes 30 ms).
+   design           wc   8.1 rad/s   PM  72.2 deg   Ms 1.37
+   delay +30 ms     wc   8.1 rad/s   PM  58.3 deg   Ms 1.76
+   delay +60 ms     wc   8.1 rad/s   PM  44.4 deg   Ms 2.37
+   J x1.3           wc   8.2 rad/s   PM  71.2 deg   Ms 1.43
+   b x0.4           wc  10.5 rad/s   PM  88.8 deg   Ms 2.53
+   stiffness x1.5   wc   5.5 rad/s   PM  85.9 deg   Ms 1.29
+
+GAIT, nominal (assist 0.6 = exo_config default, design-model plant, wearer relaxes after the motor starts)
+   steps 38, motor fully on 54 s, RMS error 1.01 deg (requirement <= 2), peak 3.55 deg, mean error -0.12 deg, force max 30.8 N, time at the upper force limit 11.3 %, at 0 N 10.3 %
+   start-up (motor fades in): largest error 16.4 deg
+   delay, commanded force -> force really acting on the foot: 21 ms (set in sim: 20 ms)
+   delay, commanded force -> motor torque as LOGGED in L['m_torque']: 60 ms (the log reads the reply to the previous command, so a delay measured from the log is about 40 ms too long)
+   worst phase: 0.97 of the cycle, mean error -2.73 deg
+   force jump in the sample where a new step is detected (integrator reset): mean |dF| 4.2 N, max 7.3 N (normal sample-to-sample change 1.9 N)
+
+ASSIST SWEEP (60 s each)
+   assist 0.25: RMS 0.30  peak 0.83 deg  Fmax 27.0 N  at-limit 0.0 %  at-zero 0.0 %  cycle 1.16->1.78 s
+   assist 0.30: RMS 0.37  peak 1.11 deg  Fmax 29.7 N  at-limit 0.0 %  at-zero 0.0 %  cycle 1.16->1.76 s
+   assist 0.40: RMS 0.48  peak 1.41 deg  Fmax 30.8 N  at-limit 5.2 %  at-zero 1.0 %  cycle 1.16->1.80 s
+   assist 0.50: RMS 0.67  peak 2.26 deg  Fmax 30.8 N  at-limit 9.2 %  at-zero 7.4 %  cycle 1.18->1.94 s
+   assist 0.60: RMS 1.01  peak 3.55 deg  Fmax 30.8 N  at-limit 11.3 %  at-zero 10.3 %  cycle 1.20->2.14 s
+   assist 0.80: RMS 1.96  peak 6.30 deg  Fmax 30.8 N  at-limit 13.3 %  at-zero 14.8 %  cycle 1.24->1.78 s
+   assist 1.00: RMS 3.01  peak 9.26 deg  Fmax 30.8 N  at-limit 17.2 %  at-zero 17.7 %  cycle 1.24->1.66 s
+
+SENSITIVITY: true plant differs from the design model (gait, assist 0.4 so that saturation does not dominate; 40 s)
+   baseline                 RMS 0.53  peak 1.41 deg  mean err -0.00  Fmax 30.8 N
+   J x0.7                   RMS 0.45  peak 1.34 deg  mean err -0.01  Fmax 30.8 N
+   J x1.3                   RMS 0.62  peak 1.54 deg  mean err +0.01  Fmax 30.8 N
+   b x0.4                   RMS 2.69  peak 6.17 deg  mean err +0.14  Fmax 30.8 N
+   b x2                     RMS 1.13  peak 2.57 deg  mean err +0.06  Fmax 30.8 N
+   k x0.7                   RMS 1.16  peak 3.21 deg  mean err +0.14  Fmax 30.8 N
+   k x1.3                   RMS 0.45  peak 1.46 deg  mean err -0.11  Fmax 30.8 N
+   spring ks x0.9           RMS 0.60  peak 1.58 deg  mean err +0.08  Fmax 30.8 N
+   spring ks x1.1           RMS 0.51  peak 1.31 deg  mean err -0.08  Fmax 30.8 N
+   preload -3 mm            RMS 0.62  peak 1.64 deg  mean err +0.14  Fmax 30.8 N
+   preload +3 mm            RMS 0.55  peak 1.67 deg  mean err -0.13  Fmax 30.8 N
+   J_motor 0.002            RMS 0.62  peak 1.54 deg  mean err +0.01  Fmax 30.8 N
+   friction 0.3 Nm          RMS 1.02  peak 2.42 deg  mean err +0.07  Fmax 30.8 N
+   motor torque lag 20 ms   RMS 0.99  peak 2.16 deg  mean err +0.02  Fmax 30.8 N
+   pot noise 0.3 deg        RMS 0.62  peak 2.43 deg  mean err +0.01  Fmax 30.8 N
+   delay jitter +-10 ms     RMS 0.52  peak 1.46 deg  mean err +0.00  Fmax 30.8 N
